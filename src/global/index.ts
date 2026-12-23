@@ -11,14 +11,53 @@ import { getBool, getString, PrefKey, setAndSync } from "../shared/prefs.ts";
 import { AuthController } from "./auth.ts";
 import { ScrobbleQueue, type Storage } from "./queue.ts";
 import { Sender } from "./sender.ts";
+import { SessionStore } from "./session-store.ts";
 
-const { menu, global, file } = iina;
+const { menu, global, file, utils } = iina;
 const log = createLogger("global");
 
 const QUEUE_PATH = "@data/queue.json";
+// IINA prefixes the service with the plugin identifier. The name is fixed (not the Last.fm
+// user): IINA looks an item up by service and name but updates it by service only.
+const KEYCHAIN_SERVICE = "Last.fm session";
+const KEYCHAIN_NAME = "default";
 
 const lastfm = new LastFm(iinaHttp, { apiKey: LASTFM_API_KEY, apiSecret: LASTFM_API_SECRET });
-lastfm.session = getString(PrefKey.SessionKey) || null;
+
+// ---- session ----
+
+// Only the global entry touches the keychain: macOS may ask for permission each time.
+const sessionStore = new SessionStore({
+  keychain: {
+    read: () => utils.keychainRead(KEYCHAIN_SERVICE, KEYCHAIN_NAME),
+    write: (value) => utils.keychainWrite(KEYCHAIN_SERVICE, KEYCHAIN_NAME, value),
+  },
+  prefs: {
+    get: () => ({ legacySessionKey: getString(PrefKey.SessionKey), userName: getString(PrefKey.SessionName) }),
+    set({ legacySessionKey, userName, connected }) {
+      setAndSync({
+        ...(legacySessionKey !== undefined && { [PrefKey.SessionKey]: legacySessionKey }),
+        ...(userName !== undefined && { [PrefKey.SessionName]: userName }),
+        ...(connected !== undefined && { [PrefKey.Connected]: connected }),
+      });
+    },
+  },
+  log,
+});
+
+/** What the menu shows about the session; the key itself is only in lastfm.session. */
+let account: { userName: string; problem: "unreadable" | "not-saved" | null } = { userName: "", problem: null };
+
+const loadSession = (): void => {
+  const s = sessionStore.load();
+  lastfm.session = s.status === "connected" ? s.sessionKey : null;
+  account = {
+    userName: s.status === "disconnected" ? "" : s.userName,
+    problem: s.status === "unreadable" ? "unreadable" : null,
+  };
+};
+
+loadSession();
 
 // ---- queue and sending ----
 
@@ -54,7 +93,9 @@ const send = (op: () => Promise<void>): void => {
 const auth = new AuthController(lastfm, log, {
   onApproved(sessionKey, userName) {
     lastfm.session = sessionKey;
-    setAndSync({ [PrefKey.SessionKey]: sessionKey, [PrefKey.SessionName]: userName });
+    const saved = sessionStore.save(sessionKey, userName);
+    account = { userName, problem: saved ? null : "not-saved" };
+    if (!saved) log.error("could not save the session key to the Keychain; connect again after restarting IINA");
     rebuildMenu();
     send(() => sender.retryNow());
   },
@@ -63,9 +104,17 @@ const auth = new AuthController(lastfm, log, {
 
 const disconnect = (reason: string): void => {
   lastfm.session = null;
-  setAndSync({ [PrefKey.SessionKey]: "", [PrefKey.SessionName]: "" });
+  account = { userName: "", problem: null };
+  if (!sessionStore.clear()) log.error("could not remove the session key from the Keychain");
   log.info(`Last.fm: disconnected (${reason})`);
   rebuildMenu();
+};
+
+/** Menu action after the user has unlocked the Keychain or allowed access. */
+const reloadSession = (): void => {
+  loadSession();
+  rebuildMenu();
+  if (lastfm.session) send(() => sender.retryNow());
 };
 
 // ---- menu ----
@@ -114,15 +163,23 @@ const addMenuItems = (): void => {
   }
   const state = auth.current;
   if (lastfm.session) {
-    const name = getString(PrefKey.SessionName) || "(unknown user)";
-    menu.addItem(label(`Last.fm: connected as ${name}`));
+    menu.addItem(label(`Last.fm: connected as ${account.userName || "(unknown user)"}`));
+    if (account.problem === "not-saved") {
+      menu.addItem(label("Could not save to the Keychain: connect again after restarting IINA"));
+    }
   } else if (state.kind === "waiting" || state.kind === "starting") {
     menu.addItem(label("Last.fm: waiting for approval in the browser…"));
     menu.addItem(menu.item("Open the Last.fm approval page again", () => void auth.start()));
     menu.addItem(menu.item("Cancel connecting to Last.fm", () => auth.cancel()));
   } else {
     if (state.lastError) menu.addItem(label(`Last.fm: connection failed (${state.lastError})`));
-    menu.addItem(menu.item("Connect to Last.fm…", () => void auth.start()));
+    if (account.problem === "unreadable") {
+      menu.addItem(label(`Last.fm: cannot read the session of ${account.userName} from the Keychain`));
+      menu.addItem(menu.item("Read the Keychain again", () => reloadSession()));
+      menu.addItem(menu.item("Reconnect to Last.fm…", () => void auth.start()));
+    } else {
+      menu.addItem(menu.item("Connect to Last.fm…", () => void auth.start()));
+    }
   }
 
   const pending = safeCount();
@@ -191,7 +248,12 @@ onMessage("scrobble", async (raw) => {
 // ---- startup ----
 
 buildMenu(); // no forceUpdate during load; see rebuildMenu
-log.info(`loaded (Last.fm ${lastfm.session ? "connected" : "not connected"}, ${safeCount()} queued)`);
+const loadedState = lastfm.session
+  ? "connected"
+  : account.problem === "unreadable"
+    ? "keychain unreadable"
+    : "not connected";
+log.info(`loaded (Last.fm ${loadedState}, ${safeCount()} queued)`);
 // Send what an earlier run left behind. Deferred: flushing refreshes the menu, which
 // must not happen during load.
 setTimeout(() => send(() => sender.flush()), 3_000);

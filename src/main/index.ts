@@ -9,7 +9,7 @@ import { LASTFM_API_KEY, LASTFM_API_SECRET } from "../shared/build-config.ts";
 import { iinaHttp } from "../shared/iina-http.ts";
 import { createLogger } from "../shared/log.ts";
 import { encode, type MessageMap, type MessageName, type Source } from "../shared/messages.ts";
-import { getBool, getString, PrefKey } from "../shared/prefs.ts";
+import { getBool, PrefKey } from "../shared/prefs.ts";
 import { buildTrack, type MetadataInput } from "./metadata.ts";
 import { PlaybackSession, type SessionOptions } from "./playback.ts";
 import { IcyTitleTracker, trackKey } from "./radio.ts";
@@ -230,8 +230,9 @@ const tick = (): void => {
         log.info(`scrobble: ${label(a.track)}`);
         // The global entry does the actual send and cannot reply (research.md §8.1), so
         // this only reflects whether the track qualified while connected. Not connected
-        // (never, or the session was revoked): the scrobble waits in the queue.
-        if (getString(PrefKey.SessionKey)) osd(`Scrobbled: ${label(a.track)}`);
+        // (never, the session was revoked, or the Keychain could not be read): the scrobble
+        // waits in the queue.
+        if (getBool(PrefKey.Connected, false)) osd(`Scrobbled: ${label(a.track)}`);
         else osd("Scrobble saved. Connect to Last.fm from the Plugin menu to send it.");
         break;
       case "skip":

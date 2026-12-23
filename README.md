@@ -76,7 +76,8 @@ yt-dlp" if you do not want non-music videos to be scrobbled as "channel – titl
 - The plugin talks only to `ws.audioscrobbler.com` (Last.fm). Your browser opens `www.last.fm` once to approve access.
 - For online videos, the yt-dlp it runs fetches the video page's metadata from the video site (once per video). Turn
   off "Run yt-dlp to read artist, track and album" to avoid that.
-- Your Last.fm session key is stored in IINA's plugin preferences on your Mac. It is never written to logs.
+- Your Last.fm session key is stored in the macOS Keychain. It is never written to logs. (Versions up to 0.2.0 kept it in
+  IINA's plugin preferences; it is moved to the Keychain when a newer version starts.)
 - The scrobble queue is stored in the plugin's data folder (`queue.json`).
 
 ## Known limitations

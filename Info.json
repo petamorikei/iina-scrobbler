@@ -15,8 +15,8 @@
   "allowedDomains": ["ws.audioscrobbler.com"],
   "preferencesPage": "pref.html",
   "preferenceDefaults": {
-    "session_key": "",
     "session_name": "",
+    "connected": false,
     "scrobble_local": true,
     "scrobble_ytdlp": true,
     "scrobble_network": true,

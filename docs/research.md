@@ -101,7 +101,7 @@ IINAに関する記述は、iina/iina v1.5.1のソース（`iina/Plugin/Javascri
 - `preferences.get/set`。コードから`set`したら`sync()`を呼ぶ（呼ばないとファイルに保存されない）。値の変更イベントはない
 - 設定画面HTMLが使えるのは`iina.preferences.get/set`だけで、`data-pref-key`で入力要素と自動的に結び付く。プラグイン本体へメッセージを送る手段はない。`"`、改行、`\`を含む値は壊れる
 - `iina.file`の`@data/...`は`file-system`権限なしで読み書きできる（`plugins/.data/<id>/`）。書き込みはアトミック。送信キューは`@data/queue.json`に置く
-- `utils.keychainWrite/keychainRead`でキーチェーンも使える（型定義の`keyChainWrite`は誤り）。起動時にシステムのパスワード入力を求められることがある
+- `utils.keychainWrite/keychainRead`でキーチェーンも使える（型定義の`keyChainWrite`は誤り）。起動時にシステムのパスワード入力を求められることがある。空文字での上書きは効かない（8.9）
 
 **認証**【確認＋推測】
 
@@ -258,7 +258,7 @@ web-scrobblerのYouTube connector（`src/connectors/youtube.ts`）は、次の�
 
 - 動画も対象にする。yt-dlpで再生する外部の動画も対象にする
 - 連携の手順はweb-scrobblerと同じく簡易にする（ユーザーにAPI keyを発行させない）。API keyとsecretはプラグインに同梱する
-- session keyはプラグインの設定（preferences）に保存する
+- session keyはプラグインの設定（preferences）に保存する。2026-12-23、macOSのキーチェーンに保存するように改めた（design.md 2.4、8.9）
 - 動画の曲情報はA（`media-title`の分割）とB（本プラグインから`yt-dlp -j`を実行してチャンネル名と概要欄を取る）を組み合わせ、web-scrobblerと同じ順（チャプター→概要欄→タイトル＋チャンネル名）で判定する。Bは既定で有効にする。`file-system`権限を宣言する
   - `utils.exec`はコマンド名だけだとIINA同梱のバイナリ（`Contents/MacOS/youtube-dl`など）しか解決しない。システムのコマンドは絶対パスで渡す（`JavascriptAPIUtils.swift:106-137`で確認）。yt-dlpの場所は、設定で指定したパス、`/opt/homebrew/bin/yt-dlp`、`/usr/local/bin/yt-dlp`、IINA同梱の`youtube-dl`の順に探す想定
 - 他サービス（Libre.fm、ListenBrainzなど）への将来対応の余地を残す（`BaseScrobbler`相当の抽象化）
@@ -405,6 +405,28 @@ web-scrobblerのYouTube connector（`src/connectors/youtube.ts`）は、次の�
 - **YouTubeのライブ配信**（「知らなくても送る」をオンにして確認）: yt-dlpが`is_live: true`を返し、長さ（読み込み済みの分で19.9秒、64.9秒…と増える）を無視して、30秒でscrobbleの対象になった
   - yt-dlpはライブ配信の`title`の末尾に開始日時（`… 2026-11-14 11:01`）を付ける。時刻の`:`が区切りとして使われ、曲名が「01」になった。日時のない`fulltitle`を使うように直し、「Lofi Girl - christmas lofi radio 🎄 cozy ambience to relax to」になった
   - 終了したライブ配信（`live_status: post_live`）は、IINAで読み込めなかった
+
+### 8.9 キーチェーンの読み書き（2026-12-23）
+
+IINA v1.5.2の`KeychainAccess.swift`をそのまま組み込んだ小さなコマンドを、macOS 27.2で実行して確かめた。続けて`probe/`をIINA 1.5.2に読み込み、`utils.keychainWrite`/`keychainRead`でも同じ結果になることを確かめた。どちらもダミーの値を使い、最後に項目を消した。
+
+- 新規の追加は成功し、読み戻しも一致した。値を`Data`ではなく`String`のまま渡しているが、問題なかった
+- 空でない値での上書きは成功し、読み戻しも一致した
+- **既にある項目を空文字で上書きすると、成功（`true`）が返るのに、古い値が残る**。削除のAPIもないので、消すには空でない別の値で上書きする
+- 項目がないときに空文字を書くと、空文字の項目ができる
+- ソースによると、項目を探すときはサービス名と名前を、更新するときはサービス名だけを使う。名前にユーザー名を使わず、固定の値にする
+- IINAが作った項目は、書き込みと読み出しのときも、IINAを再起動した後の読み出しのときも、許可を求められなかった。上書きを繰り返しても項目は1つのままだった
+
+本体での確認（IINA 1.5.2、Last.fmのAPI keyは開発用）:
+
+- **v0.2.0からの更新**: v0.2.0（8.10の修正だけを加えたもの）で接続した状態から更新すると、起動時にsession keyがキーチェーンへ移り、plistの`session_key`は空になった。再接続なしで`track.updateNowPlaying`が通った。IINAを起動したまま`.iinaplgz`を上書きインストールした場合も、その場で移行した
+- **再起動**: 接続が続き、許可は求められなかった
+- **解除**: Pluginメニューからの解除でも、error 9による自動の解除でも、再起動後は未接続のままだった
+- **許可を求められる場合**: IINAが作った項目では一度も出なかった。`security add-generic-password -T ""`でIINAに許可のない項目を作ると、起動時に1回だけ出た。文面は「IINA wants to use your confidential information stored in "io.github.petamorikei.iina-scrobbler - Last.fm session" in your keychain. To allow this, enter the "login" keychain password.」、ボタンは「Always Allow」「Deny」「Allow」。答えるまでIINAの起動は止まる
+- **拒否した場合**: 「cannot read the session of … from the Keychain」と再読み込み、再接続の項目が出た。`session_name`とキューは残った
+- **項目の数**: 移行、解除、つなぎ直しを繰り返しても1つのまま
+- **API keyが変わると**: 別のAPI keyで取ったsession keyは、error 9（Invalid session key）で拒否されると見られる【推測】。配布版のv0.2.0から開発用のキーのビルドに更新したときに起き、同じキー同士の更新では起きなかった
+- 未確認: 別のLast.fmユーザーでのつなぎ直し（名前が固定なので、項目は増えないはず）、許可のない項目がある状態での再接続
 
 ### 8.10 HTTPの応答の処理から`menu.forceUpdate()`を呼ぶと、IINAが固まる（2026-12-23）
 
