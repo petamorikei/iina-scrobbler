@@ -278,6 +278,26 @@ global.onMessage("probe-hello", (data, player) => {
 
 menu.addItem(menu.item("Probe: Last.fm auth (getToken → browser → poll getSession)", () => authFlow()));
 menu.addItem(menu.item("Probe: Last.fm updateNowPlaying (Japanese)", () => nowPlayingTest()));
+// ---- 7. Keychain (dummy values only) ----
+// Expected with IINA 1.5.2 (docs/research.md 8.9): adding and overwriting work; overwriting
+// with "" returns true but keeps the old value. There is no delete API: remove the item
+// "io.github.iina-scrobbler.probe - Probe" in Keychain Access afterwards.
+function keychainTest() {
+  const step = (value) => {
+    const written = utils.keychainWrite("Probe", "default", value);
+    const readBack = utils.keychainRead("Probe", "default");
+    return { value, written, readBack, ok: written === true && readBack === value };
+  };
+  log("keychain", {
+    before: utils.keychainRead("Probe", "default"),
+    add: step("dummy-1"),
+    overwrite: step("dummy-2"),
+    overwriteEmpty: step(""),
+    overwriteMarker: step("(disconnected)"),
+  });
+}
+
+menu.addItem(menu.item("Probe: Keychain write / read / overwrite", () => keychainTest()));
 menu.addItem(menu.item("Probe: rerun startup tests", () => startupTests()));
 
 // Bisect switch: set to false to skip exec/http probes at startup.

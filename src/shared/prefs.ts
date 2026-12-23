@@ -2,8 +2,11 @@
 // There is no change event: read at the moment the value is needed.
 
 export const PrefKey = {
+  /** Written by v0.2.0 and earlier. Only read to move it to the Keychain (session-store.ts). */
   SessionKey: "session_key",
   SessionName: "session_name",
+  /** Whether scrobbles can be sent now. Written by the global entry, read by the main entries. */
+  Connected: "connected",
   ScrobbleLocal: "scrobble_local",
   ScrobbleYtdlp: "scrobble_ytdlp",
   ScrobbleNetwork: "scrobble_network",

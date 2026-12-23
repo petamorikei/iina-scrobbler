@@ -48,6 +48,7 @@ src/
   global/
     index.ts          メッセージの受信、メニュー
     auth.ts           認証フロー
+    session-store.ts  session keyの保存（キーチェーン）と旧版からの移行
     queue.ts          送信キュー（@data/queue.json）
   services/
     scrobbler.ts      サービス共通のインターフェース
@@ -68,18 +69,39 @@ test/                 Node上の単体テスト（判定ロジック、タイト
 2. globalが`auth.getToken`（署名付き、GET）でtokenを取る
 3. `utils.open("https://www.last.fm/api/auth/?api_key=…&token=…")`でブラウザを開く
 4. 5秒ごとに`auth.getSession`を問い合わせる。error 14は「許可待ち」として続け、それ以外のエラーか10分経過で止める
-5. 取れた`session.key`と`session.name`を`preferences`に保存し、`sync()`する
+5. 取れた`session.key`をキーチェーンに、`session.name`を`preferences`に保存する（2.4）
 
-実機確認済み（research.md 8.5.1）。
+実機確認済み（research.md 8.5.1、8.9）。
 
 ### 2.2 解除と失効
 
-- Pluginメニューの「Last.fmとの接続を解除」でsession keyとユーザー名を消す。キューは残す
+- Pluginメニューの「Last.fmとの接続を解除」でsession keyとユーザー名を消す（消し方は2.4）。キューは残す
 - 送信時にerror 9（session keyが無効）が返ったら、session keyを消し、キューは残す。次に再生したときにOSDで再接続を促す
 
 ### 2.3 設定画面のボタン（D1で不採用。記録として残す）【未確認】
 
 設定画面のボタンが`preferences.set("auth_request", <時刻>)`を書き、globalが1秒ごとに`preferences.get("auth_request")`を見て2.1を始める。設定画面は`preferences.get`を定期的に呼んで連携状態を表示する。成り立つかどうかは、globalから設定画面での変更がすぐ見えるか次第なので、確認用プラグインで確かめる。
+
+### 2.4 session keyの保存（2026-12-23）
+
+移行、再起動後の読み出し、解除、読み出しの拒否は実機確認済み（research.md 8.9）。書き込みの失敗（移行、保存、解除）は単体テストだけで確かめた。
+
+| 値             | 保存先                                                       |
+| -------------- | ------------------------------------------------------------ |
+| session key    | キーチェーン（service: `Last.fm session`、name: `default`）  |
+| `session_name` | `preferences`（設定画面のHTMLが読めるのは`preferences`だけ） |
+| `connected`    | `preferences`（mainが「送信できる状態か」を知るため）        |
+
+- キーチェーンを読み書きするのはglobalだけにする。mainから読むと、プレーヤーごとに許可を求められるおそれがある。`connected`はglobalが起動、接続、解除のたびに書き直す
+- 書き込みは、`true`が返り、読み戻した値が一致したときだけ成功とする。`true`だけでは書けたとは限らない（research.md 8.9）
+- **解除**: 削除のAPIがなく、空文字での上書きも効かないので、固定の文字列`(disconnected)`で上書きする。この値と空文字は「session keyなし」として扱う
+- **起動時**:
+  1. `preferences`に旧版（v0.2.0以前）の`session_key`があれば、キーチェーンに書いて空にする。失敗したら残し、その値で動かして、次の起動でもう一度試す
+  2. なければ、`session_name`が空なら未接続とする（キーチェーンは読まない）。空でなければキーチェーンから読み、読めなければ「キーチェーンを読めない」状態にする。`session_name`は消さず、メニューに再読み込みと再接続を出す
+- **`session_name`のないsession keyは使わない**: 解除や保存に失敗して古いsession keyがキーチェーンに残っても、次の起動で勝手に接続したり、別のユーザーとして送ったりしないため
+- **保存に失敗したとき**: `preferences`には保存せず、その起動中だけメモリ上のsession keyで動かす。`session_name`も保存しないので、次の起動では未接続になる。メニューとログで知らせる
+- 接続と解除のときは、移行に失敗して残った旧`session_key`も空にする
+- 移行した後でv0.2.0以前に戻すと、旧版はキーチェーンを読まないので、再接続が必要になる
 
 ## 3. 再生元の判定と切り替え（ユーザー要望）
 
@@ -225,8 +247,9 @@ web-scrobblerの「経過時間が長さ以上になったら次の更新で新�
 
 | キー                    | 型     | 既定値           | 設定画面                                                                                                           |
 | ----------------------- | ------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `session_key`           | 文字列 | 空               | 表示しない                                                                                                         |
+| `session_key`           | 文字列 | なし             | 表示しない（v0.2.0以前の保存先。移行のために読むだけ。2.4）                                                        |
 | `session_name`          | 文字列 | 空               | 連携中のユーザー名を表示                                                                                           |
+| `connected`             | 真偽値 | false            | 表示しない（送信できる状態か。globalが書き、mainが読む。2.4）                                                      |
 | `scrobble_local`        | 真偽値 | true             | チェックボックス                                                                                                   |
 | `scrobble_ytdlp`        | 真偽値 | true             | チェックボックス                                                                                                   |
 | `scrobble_network`      | 真偽値 | true             | チェックボックス                                                                                                   |
