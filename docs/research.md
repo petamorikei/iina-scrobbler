@@ -355,7 +355,7 @@ web-scrobblerのYouTube connector（`src/connectors/youtube.ts`）は、次の�
   3. main entryのインスタンスは、作られた時点の`plugin.globalInstance`を`parentAPI`として覚える（`JavascriptPluginInstance.swift:181`）
   4. global entryのスクリプトの評価中は、`plugin.globalInstance`にまだ代入されていない（`JavascriptPlugin.swift:158`は初期化が終わってから代入する）。そのため`parentAPI`がnilのまま残る
   5. `JavascriptAPIGlobalChild.postMessage`は`parentAPI?.messageHub…`なので、nilだと黙って何もしない
-- **対策**: global entryの読み込み中は`menu.addItem`だけにして、`menu.forceUpdate()`は呼ばない（読み込み時に追加した項目は、`forceUpdate`なしでもメニューに出る）。`forceUpdate()`は読み込みが終わった後（認証の状態が変わったときなど）にだけ呼ぶ
+- **対策**: global entryの読み込み中は`menu.addItem`だけにして、`menu.forceUpdate()`は呼ばない（読み込み時に追加した項目は、`forceUpdate`なしでもメニューに出る）。`forceUpdate()`は読み込みが終わった後（認証の状態が変わったときなど）にだけ、タイマーから呼ぶ（8.10）
 - 同じ理由で、global entryの読み込み中に`PlayerCore.active`を読む他のAPIも避けたほうがよい【推測】
 
 ### 8.5.4 本体での実機確認（2026-11-13）
@@ -405,6 +405,16 @@ web-scrobblerのYouTube connector（`src/connectors/youtube.ts`）は、次の�
 - **YouTubeのライブ配信**（「知らなくても送る」をオンにして確認）: yt-dlpが`is_live: true`を返し、長さ（読み込み済みの分で19.9秒、64.9秒…と増える）を無視して、30秒でscrobbleの対象になった
   - yt-dlpはライブ配信の`title`の末尾に開始日時（`… 2026-11-14 11:01`）を付ける。時刻の`:`が区切りとして使われ、曲名が「01」になった。日時のない`fulltitle`を使うように直し、「Lofi Girl - christmas lofi radio 🎄 cozy ambience to relax to」になった
   - 終了したライブ配信（`live_status: post_live`）は、IINAで読み込めなかった
+
+### 8.10 HTTPの応答の処理から`menu.forceUpdate()`を呼ぶと、IINAが固まる（2026-12-23）
+
+- **症状**: ブラウザでLast.fmを許可した直後や、送信でerror 9が返った直後に、IINAがメニュー操作に応答しなくなり、接続も保存されない。IINA 1.5.2とv0.2.0で再現した。11月のIINA 1.5.1での確認（8.5.1）では起きなかったが、関係するソースは1.5.1と1.5.2で同じなので、タイミングによると思われる【推測】
+- **原因**（固まったプロセスの`sample`とIINA 1.5.2のソース）:
+  1. `iina.http`の応答は裏のスレッドで処理され、続くJavaScriptもそのスレッドで、JavaScriptCoreのロックを持ったまま動く
+  2. `menu.forceUpdate()`は`DispatchQueue.main.sync`でメインスレッドの処理を待つ（`Utility.executeOnMainThread`）
+  3. メインスレッドは`MenuController.updatePluginMenu()`で古いメニュー項目を破棄するとき、`JSManagedValue`の解放で同じロックを待つ
+- **対策**: メニューの更新を`setTimeout(…, 0)`に移す。タイマーのコールバックはメインスレッドで動く（`JavascriptPolyfill.swift`）。修正後は、接続の完了もerror 9の解除も固まらなかった
+- メインスレッドを待つほかのAPIを、HTTPの応答の処理から呼ぶ場合にも同じおそれがある【推測】
 
 ## 参照
 
