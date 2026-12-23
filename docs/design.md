@@ -29,6 +29,7 @@
 | 通信 | 判定結果をJSON文字列でglobalへ送る                                            | mainへは返信しない                                             |
 
 - global entryの読み込み中は`menu.forceUpdate()`を呼ばない。呼ぶとmain→globalのメッセージが届かなくなる（research.md 8.5.3）。
+- 読み込みの後も、`menu.forceUpdate()`は必ず`setTimeout`のコールバックから呼ぶ。HTTPの応答の処理から直接呼ぶと、IINAが固まる（research.md 8.10）。
 - 通信は**main→globalの一方向**を基本にする。global→mainの返信は8.1のクラッシュの原因になったので、初版では使わない。どうしても必要になったら、`setTimeout`で遅らせ、JSON文字列で送る（遅延とJSON文字列のどちらが効いたのかは切り分けていないので、両方守る）。
 - 送信結果をOSDで知らせるには返信が要る。初版では、mainが自分で判定した時点（「scrobble対象になった」）でOSDを出し、送信の成否はOSDに出さない。送信の失敗はPluginメニューの表示（「未送信: 3件」など）で知らせる。
 

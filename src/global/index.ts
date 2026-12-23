@@ -76,19 +76,35 @@ const label = (title: string): IINA.MenuItem => {
   return menu.item(title, null as unknown as undefined, { enabled: false });
 };
 
-/**
- * Rebuilds the Plugin menu items.
- *
- * `refresh` calls menu.forceUpdate(), which must NOT happen while this script is
- * first being evaluated: forceUpdate() reads PlayerCore.active, which creates the
- * first player and its plugin instance before IINA has stored this global instance
- * (JavascriptPlugin.plugin.globalInstance). That player is then bound to no global
- * entry and every postMessage from it is silently dropped (research.md §8.5.3).
- */
-const rebuildMenu = (refresh = true): void => {
+const buildMenu = (): void => {
   menu.removeAllItems();
   addMenuItems();
-  if (refresh) menu.forceUpdate();
+};
+
+let menuRefreshPending = false;
+
+/**
+ * Rebuilds the Plugin menu items and shows them (menu.forceUpdate()), from a timer.
+ *
+ * The timer matters: HTTP answers are handled on a background thread that holds the
+ * JavaScript lock. forceUpdate() called there waits for the main thread, which in turn
+ * needs that lock to free the old menu items, and IINA hangs. Timers run on the main
+ * thread (research.md §8.10).
+ *
+ * Not to be called while this script is first being evaluated: forceUpdate() reads
+ * PlayerCore.active, which creates the first player and its plugin instance before IINA
+ * has stored this global instance (JavascriptPlugin.plugin.globalInstance). That player is
+ * then bound to no global entry and every postMessage from it is silently dropped
+ * (research.md §8.5.3). Use buildMenu there.
+ */
+const rebuildMenu = (): void => {
+  if (menuRefreshPending) return;
+  menuRefreshPending = true;
+  setTimeout(() => {
+    menuRefreshPending = false;
+    buildMenu();
+    menu.forceUpdate();
+  }, 0);
 };
 
 const addMenuItems = (): void => {
@@ -174,7 +190,7 @@ onMessage("scrobble", async (raw) => {
 
 // ---- startup ----
 
-rebuildMenu(false); // no forceUpdate during load; see rebuildMenu
+buildMenu(); // no forceUpdate during load; see rebuildMenu
 log.info(`loaded (Last.fm ${lastfm.session ? "connected" : "not connected"}, ${safeCount()} queued)`);
 // Send what an earlier run left behind. Deferred: flushing refreshes the menu, which
 // must not happen during load.
